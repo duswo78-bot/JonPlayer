@@ -38,7 +38,7 @@ namespace JonPlayer
 
                 _audioEnhancer = new AudioEnhancerProvider(sampleProvider)
                 {
-                    IsEnhancerEnabled = BtnBass.Tag?.ToString() == "On"
+                    EnhancementLevel = GetBassEnhancementLevel()
                 };
 
                 _waveOut = new WaveOutEvent
@@ -81,7 +81,7 @@ namespace JonPlayer
         {
             try
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "pause_debug.log");
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pause_debug.log");
                 File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}");
             }
             catch { }
@@ -140,6 +140,12 @@ namespace JonPlayer
         {
             if (!TryConsumePlayPauseToggle(source))
             {
+                return;
+            }
+
+            if (_isViewingImage)
+            {
+                ToggleSlideshow();
                 return;
             }
 

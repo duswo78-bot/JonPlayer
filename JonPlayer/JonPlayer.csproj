@@ -45,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Autoupdater.NET.Official" Version="1.9.2" />
     <PackageReference Include="FFmpeg.AutoGen" Version="8.1.0" />
     <PackageReference Include="NAudio" Version="2.3.0" />
     <PackageReference Include="SoundTouch.Net" Version="2.3.2" />
@@ -59,8 +60,8 @@
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Xabe.FFmpeg.Downloader" Version="6.0.2" />
-    <PackageReference Include="YoutubeExplode" Version="6.6.0" />
-    <PackageReference Include="YoutubeExplode.Converter" Version="6.6.0" />
+    <PackageReference Include="YoutubeExplode" Version="6.6.3" />
+    <PackageReference Include="YoutubeExplode.Converter" Version="6.6.3" />
   </ItemGroup>
 
 </Project>

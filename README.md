@@ -4,7 +4,9 @@ A modern, high-performance media player built with C#, WPF, and FFmpeg. JonPlaye
 
 ## Features
 
-- **Hardware Acceleration:** Zero-copy GPU rendering utilizing D3D11VA and FFmpeg for ultra-smooth video playback with minimal CPU usage.
+- **Hardware Acceleration & Quality:** 
+  - Zero-copy GPU rendering utilizing D3D11VA and FFmpeg for ultra-smooth video playback with minimal CPU usage.
+  - **D3D11 Mipmap Anti-aliasing:** High-quality video downscaling that eliminates jagged edges and shimmering artifacts when resizing the player.
 - **Sleek UI/UX:** 
   - Dynamic Glassmorphism UI (auto-adapts to media content).
   - Clean and modern controls overlay that auto-hides during playback.
@@ -19,6 +21,8 @@ A modern, high-performance media player built with C#, WPF, and FFmpeg. JonPlaye
   - Playback Speed Control (0.25x to 2.0x).
   - Volume & Audio Gain control with visual on-screen display.
   - State memory (automatically remembers and restores the last played media after finishing).
+  - **BASS+ (Subtractive EQ):** Advanced equalization logic that reduces muddy mid-bass (100Hz-250Hz) while boosting master gain to deliver clean, punchy bass without distortion.
+- **Seamless Auto-Updates:** Built-in auto-updater that fetches the latest `.exe` directly from GitHub Releases, allowing one-click OTA (Over-The-Air) updates.
 - **Subtitles & AI:**
   - **On-Device AI Subtitles:** Whisper AI integration for automatic, offline subtitle generation.
   - **Real-time Translation:** Instantly translate subtitles with smooth UI text transitions.

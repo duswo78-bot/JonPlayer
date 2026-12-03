@@ -19,7 +19,7 @@ namespace JonPlayer
             var dlg = new OpenFileDialog
             {
                 Title  = "Open Media File",
-                Filter = "Supported Media Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts;*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|Video Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts|Audio Files|*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|All Files (*.*)|*.*",
+                Filter = "Supported Media Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts;*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp;*.ico|Video Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts|Audio Files|*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|Image Files|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp;*.ico|All Files (*.*)|*.*",
                 Multiselect = true
             };
 
@@ -69,7 +69,7 @@ namespace JonPlayer
                 if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                 {
                     _lastOpenDirectory = dialog.SelectedPath;
-                    var extensions = new[] { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts", ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a" };
+                    var extensions = new[] { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts", ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".ico" };
                     var files = Directory.GetFiles(dialog.SelectedPath, "*.*", SearchOption.AllDirectories)
                         .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
                         .ToArray();
@@ -96,10 +96,27 @@ namespace JonPlayer
                 ListPlaylist.ScrollIntoView(_playlist[_playlistIndex]);
         }
 
+        private static readonly HashSet<string> _imageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".ico"
+        };
+
+        private static bool IsImagePath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("rtmp://", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return _imageExts.Contains(Path.GetExtension(path));
+        }
+
         private static readonly HashSet<string> _allowedExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
-            ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a"
+            ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts",
+            ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a",
+            ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".ico"
         };
 
         private async void LoadPlaylist(string[] files)
@@ -109,8 +126,6 @@ namespace JonPlayer
             _playlist.Clear();
             _playedIndices.Clear();
             _pendingPlaylistTarget = null;
-
-            var youtube = new YoutubeExplode.YoutubeClient();
 
             foreach (var f in files)
             {
@@ -126,9 +141,9 @@ namespace JonPlayer
                 {
                     try
                     {
-                        var video = await youtube.Videos.GetAsync(f);
+                        var videoInfo = await _streamingService.GetVideoInfoAsync(f);
                         if (_isClosing) return;
-                        title = video.Title;
+                        title = videoInfo.Title;
                         var streamUrl = await _streamingService.GetStreamUrlAsync(f);
                         if (_isClosing) return;
                         if (streamUrl != null)
@@ -300,7 +315,7 @@ namespace JonPlayer
             var dlg = new OpenFileDialog
             {
                 Multiselect = true,
-                Filter = "Supported Media Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts;*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|Video Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts|Audio Files|*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|All Files (*.*)|*.*"
+                Filter = "Supported Media Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts;*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp;*.ico|Video Files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.flv;*.webm;*.ts;*.m2ts|Audio Files|*.mp3;*.flac;*.wav;*.aac;*.ogg;*.m4a|Image Files|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.webp;*.ico|All Files (*.*)|*.*"
             };
             if (dlg.ShowDialog() == true)
             {

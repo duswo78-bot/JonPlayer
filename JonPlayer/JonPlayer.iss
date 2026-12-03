@@ -14,6 +14,7 @@ ChangesAssociations=yes
 LicenseFile=EULA.txt
 SetupIconFile=Assets\logo.ico
 
+
 [Types]
 Name: "full"; Description: "Full installation (Includes AI Subtitles)"
 Name: "compact"; Description: "Compact installation (No AI Subtitles)"
@@ -44,19 +45,14 @@ Name: "fileassoc\audio\ogg"; Description: ".ogg"; GroupDescription: "File associ
 Name: "fileassoc\audio\m4a"; Description: ".m4a"; GroupDescription: "File associations:"
 
 [Files]
-Source: "bin\Release\net8.0-windows\*"; DestDir: "{app}"; Excludes: "*whisper*.dll,Whisper.net.dll,ggml-small.bin,win-x64\*,publish\*,*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: main
-
-; Whisper AI Subtitle Files
-Source: "bin\Release\net8.0-windows\Whisper.net.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: whisper
-Source: "bin\Release\net8.0-windows\runtimes\*whisper*.dll"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: whisper
-Source: "bin\Debug\net8.0-windows\ggml-small.bin"; DestDir: "{app}"; Flags: ignoreversion; Components: whisper
+Source: "bin\Release\net8.0-windows\win-x64\publish\*"; DestDir: "{app}"; Excludes: "ggml-small.bin,*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: main
+Source: "{src}\ggml-small.bin"; DestDir: "{app}"; Flags: external skipifsourcedoesntexist; Components: whisper
 
 [Icons]
 Name: "{group}\JonPlayer"; Filename: "{app}\JonPlayerApp.exe"; IconFilename: "{app}\JonPlayerApp.exe"
 Name: "{commondesktop}\JonPlayer"; Filename: "{app}\JonPlayerApp.exe"; IconFilename: "{app}\JonPlayerApp.exe"
 
 [Registry]
-; Whisper installation flag
 Root: HKCU; Subkey: "Software\JonPlayer"; ValueType: dword; ValueName: "WhisperInstalled"; ValueData: "1"; Components: whisper; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\JonPlayer"; ValueType: dword; ValueName: "WhisperInstalled"; ValueData: "0"; Components: not whisper; Flags: uninsdeletevalue
 
@@ -88,6 +84,7 @@ Root: HKCR; Subkey: ".ts\OpenWithProgids"; ValueType: string; ValueName: "JonPla
 Root: HKCR; Subkey: ".m2ts\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\video\m2ts
 
 Root: HKCR; Subkey: ".mp3\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\audio\mp3
+
 Root: HKCR; Subkey: ".flac\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\audio\flac
 Root: HKCR; Subkey: ".wav\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\audio\wav
 Root: HKCR; Subkey: ".aac\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\audio\aac
@@ -95,4 +92,12 @@ Root: HKCR; Subkey: ".ogg\OpenWithProgids"; ValueType: string; ValueName: "JonPl
 Root: HKCR; Subkey: ".m4a\OpenWithProgids"; ValueType: string; ValueName: "JonPlayer.Media"; ValueData: ""; Flags: uninsdeletevalue; Tasks: fileassoc\audio\m4a
 
 [Run]
+Filename: "{src}\dotnet-runtime.exe"; Parameters: "/install /quiet /norestart"; Check: NeedsDotNet8; Flags: skipifdoesntexist runascurrentuser waituntilterminated
 Filename: "{app}\JonPlayerApp.exe"; Description: "Launch JonPlayer"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function NeedsDotNet8(): Boolean;
+begin
+  Result := not (RegKeyExists(HKLM, 'SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App') or
+                 RegKeyExists(HKLM, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App'));
+end;

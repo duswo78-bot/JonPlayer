@@ -43,6 +43,7 @@
         <Geometry x:Key="FullscreenIcon">M 7,14 H 5 V 19 H 10 V 17 H 7 Z M 5,10 H 7 V 7 H 10 V 5 H 5 Z M 17,17 H 14 V 19 H 19 V 14 H 17 Z M 14,5 V 7 H 17 V 10 H 19 V 5 Z</Geometry>
         <Geometry x:Key="ExitFullscreenIcon">M 5,16 H 8 V 19 H 10 V 14 H 5 Z M 8,8 H 5 V 10 H 10 V 5 H 8 Z M 16,14 H 19 V 16 H 14 V 19 H 16 Z M 19,8 H 16 V 5 H 14 V 10 H 19 Z</Geometry>
         <Geometry x:Key="PlaylistIcon">M 3,6 H 15 V 8 H 3 Z M 3,11 H 15 V 13 H 3 Z M 3,16 H 11 V 18 H 3 Z M 15,16 V 21 L 20,18.5 Z</Geometry>
+        <Geometry x:Key="SlideshowIcon">M 3,5 H 21 V 17 H 3 Z M 5,7 V 15 H 19 V 7 Z M 10,8.5 L 15,11 L 10,13.5 Z M 8,19 H 16 V 21 H 8 Z</Geometry>
 
         <SolidColorBrush x:Key="BgBrush"        Color="#111111"/>
         <SolidColorBrush x:Key="PanelBrush"     Color="#1A1A1A"/>
@@ -497,6 +498,14 @@
                                     </Setter.Value>
                                 </Setter>
                             </Trigger>
+                            <Trigger Property="Tag" Value="Max">
+                                <Setter Property="Foreground" Value="#FF5A5A"/>
+                                <Setter Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect Color="#FF5A5A" BlurRadius="8" ShadowDepth="0" Opacity="0.95"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
                             <Trigger Property="Tag" Value="StreamOn">
                                 <Setter Property="Foreground" Value="#1DB954"/>
                                 <Setter TargetName="bd" Property="BorderBrush" Value="#1DB954"/>
@@ -601,6 +610,9 @@
                 <Image x:Name="ImgSplash" Stretch="None" Source="Assets/BG logo.png" VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Viewbox>
             <Image x:Name="ImgYoutubeThumbnail" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
+            <Grid x:Name="ImageViewerGrid" Background="Black" Visibility="Collapsed">
+                <Image x:Name="ImgViewer" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
 
             <Grid x:Name="AudioUI" Visibility="Collapsed">
                 <Image x:Name="AudioCoverBackground" Visibility="Collapsed"/>
@@ -1285,6 +1297,9 @@
                             </Button>
                             <Button x:Name="BtnRepeatFS" Style="{StaticResource TextToggleButton}" Content="REPEAT" Click="BtnRepeat_Click" Margin="0,0,8,0" ToolTip="Repeat Playlist"/>
                             <Button x:Name="BtnShuffleFS" Style="{StaticResource TextToggleButton}" Content="SHUFFLE" Click="BtnShuffle_Click" Margin="0,0,8,0" ToolTip="Shuffle Playlist"/>
+                            <Button x:Name="BtnSlideshowFS" Style="{StaticResource TextToggleButton}" Click="BtnSlideshow_Click" MouseRightButtonUp="BtnSlideshow_RightClick" Margin="0,0,8,0" ToolTip="Slideshow: OFF (5s) — Right-click to change interval">
+                                <Path Data="{StaticResource SlideshowIcon}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="15" Height="15" Stretch="Uniform"/>
+                            </Button>
                             <Button x:Name="BtnWhisperFS" Style="{StaticResource TextToggleButton}" Content="CC+" Click="BtnWhisper_Click" Margin="4,0,8,0" ToolTip="Auto Generate Subtitle (Whisper)" Height="20" VerticalAlignment="Center">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
@@ -1380,8 +1395,11 @@
                                             </ControlTemplate>
                                         </Button.Template>
                                     </Button>
-                                    <Button x:Name="BtnBassFS" Style="{StaticResource TextToggleButton}" Content="BASS+" Click="BtnBass_Click"
-                                            ToolTip="Bass Boost (Shift+B)" Height="20"
+                                        <Button x:Name="BtnBassFS" Style="{StaticResource TextToggleButton}" Content="BASS+" Click="BtnBass_Click"
+                                            PreviewMouseLeftButtonDown="BtnBass_PreviewMouseLeftButtonDown"
+                                            PreviewMouseLeftButtonUp="BtnBass_PreviewMouseLeftButtonUp"
+                                            MouseLeave="BtnBass_MouseLeave"
+                                            ToolTip="Bass Boost (Shift+B, hold 1s for MAX)" Height="20"
                                             VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
@@ -1397,6 +1415,14 @@
                                                         <Setter Property="Effect">
                                                             <Setter.Value>
                                                                 <DropShadowEffect Color="{DynamicResource ToggleOnGlowColor}" BlurRadius="6" ShadowDepth="0" Opacity="0.8"/>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                    </Trigger>
+                                                    <Trigger Property="Tag" Value="Max">
+                                                        <Setter Property="Foreground" Value="#FF5A5A"/>
+                                                        <Setter Property="Effect">
+                                                            <Setter.Value>
+                                                                <DropShadowEffect Color="#FF5A5A" BlurRadius="8" ShadowDepth="0" Opacity="0.95"/>
                                                             </Setter.Value>
                                                         </Setter>
                                                     </Trigger>
@@ -1468,6 +1494,9 @@
                         </Button>
                         <Button x:Name="BtnRepeat" Style="{StaticResource TextToggleButton}" Content="REPEAT" Click="BtnRepeat_Click" Margin="0,0,8,0" ToolTip="Repeat Playlist"/>
                         <Button x:Name="BtnShuffle" Style="{StaticResource TextToggleButton}" Content="SHUFFLE" Click="BtnShuffle_Click" Margin="0,0,8,0" ToolTip="Shuffle Playlist"/>
+                        <Button x:Name="BtnSlideshow" Style="{StaticResource TextToggleButton}" Click="BtnSlideshow_Click" MouseRightButtonUp="BtnSlideshow_RightClick" Margin="0,0,8,0" ToolTip="Slideshow: OFF (5s) — Right-click to change interval">
+                            <Path Data="{StaticResource SlideshowIcon}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="15" Height="15" Stretch="Uniform"/>
+                        </Button>
                         <Button x:Name="BtnWhisper" Style="{StaticResource TextToggleButton}" Content="CC+" Click="BtnWhisper_Click" Margin="4,0,8,0" ToolTip="Auto Generate Subtitle (Whisper)" Height="20" VerticalAlignment="Center">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
@@ -1565,7 +1594,10 @@
                                     </Button.Template>
                                 </Button>
                                 <Button x:Name="BtnBass" Style="{StaticResource TextToggleButton}" Content="BASS+" Click="BtnBass_Click"
-                                        ToolTip="Bass Boost (Shift+B)" Height="20"
+                                    PreviewMouseLeftButtonDown="BtnBass_PreviewMouseLeftButtonDown"
+                                    PreviewMouseLeftButtonUp="BtnBass_PreviewMouseLeftButtonUp"
+                                    MouseLeave="BtnBass_MouseLeave"
+                                    ToolTip="Bass Boost (Shift+B, hold 1s for MAX)" Height="20"
                                         VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
@@ -1581,6 +1613,14 @@
                                                     <Setter Property="Effect">
                                                         <Setter.Value>
                                                             <DropShadowEffect Color="{DynamicResource ToggleOnGlowColor}" BlurRadius="6" ShadowDepth="0" Opacity="0.8"/>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Trigger>
+                                                <Trigger Property="Tag" Value="Max">
+                                                    <Setter Property="Foreground" Value="#FF5A5A"/>
+                                                    <Setter Property="Effect">
+                                                        <Setter.Value>
+                                                            <DropShadowEffect Color="#FF5A5A" BlurRadius="8" ShadowDepth="0" Opacity="0.95"/>
                                                         </Setter.Value>
                                                     </Setter>
                                                 </Trigger>

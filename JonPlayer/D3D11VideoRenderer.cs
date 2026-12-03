@@ -71,6 +71,12 @@ public class D3D11VideoRenderer : IDisposable
 
 	private ID3D11ShaderResourceView? _bgraSrv;
 
+	private ID3D11Texture2D? _mipTexture;
+
+	private ID3D11RenderTargetView? _mipRtv;
+
+	private ID3D11ShaderResourceView? _mipSrv;
+
 	private int _width;
 
 	private int _height;
@@ -145,6 +151,8 @@ public class D3D11VideoRenderer : IDisposable
 
 
 	public Stretch StretchMode { get; set; } = Stretch.Uniform;
+
+	public bool EnableMipmapAntiAliasing { get; set; } = true;
 
 
 	public D3D11VideoRenderer(IntPtr hwnd, FFmpegMediaDecoder decoder)
@@ -231,6 +239,12 @@ public class D3D11VideoRenderer : IDisposable
 		_bgraTexture = null;
 		_bgraSrv?.Dispose();
 		_bgraSrv = null;
+		_mipTexture?.Dispose();
+		_mipTexture = null;
+		_mipRtv?.Dispose();
+		_mipRtv = null;
+		_mipSrv?.Dispose();
+		_mipSrv = null;
 	}
 
 	private void PresentBlack()
@@ -423,13 +437,14 @@ public class D3D11VideoRenderer : IDisposable
 			samplerDescription.AddressU = TextureAddressMode.Clamp;
 			samplerDescription.AddressV = TextureAddressMode.Clamp;
 			samplerDescription.AddressW = TextureAddressMode.Clamp;
+			samplerDescription.MaxLOD = float.MaxValue;
 			SamplerDescription samplerDesc = samplerDescription;
 			_samplerState = _d3d11Device.CreateSamplerState(samplerDesc);
 			_shadersInitialized = true;
 		}
 		catch (Exception value)
 		{
-			File.WriteAllText("shader_error.txt", $"Shader Init failed: {value}");
+			try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shader_error.txt"), $"Shader Init failed: {value}"); } catch { }
 		}
 	}
 
@@ -736,9 +751,32 @@ public class D3D11VideoRenderer : IDisposable
 		DrawYuvShaderResources(width, height, _swSrvY!, _swSrvUv!, useEnhancedShaderPath: true);
 	}
 
+	private void EnsureMipResources(int width, int height)
+	{
+		if (_mipTexture == null || _mipTexture.Description.Width != (uint)width || _mipTexture.Description.Height != (uint)height)
+		{
+			_mipRtv?.Dispose();
+			_mipSrv?.Dispose();
+			_mipTexture?.Dispose();
+			_mipTexture = _d3d11Device!.CreateTexture2D(new Texture2DDescription
+			{
+				Width = (uint)width,
+				Height = (uint)height,
+				MipLevels = 0u,
+				ArraySize = 1u,
+				Format = Format.B8G8R8A8_UNorm,
+				Usage = ResourceUsage.Default,
+				BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+				MiscFlags = ResourceOptionFlags.GenerateMips,
+				SampleDescription = new SampleDescription(1u, 0u)
+			});
+			_mipRtv = _d3d11Device.CreateRenderTargetView(_mipTexture);
+			_mipSrv = _d3d11Device.CreateShaderResourceView(_mipTexture);
+		}
+	}
+
 	private void DrawYuvShaderResources(int frameWidth, int frameHeight, ID3D11ShaderResourceView srvY, ID3D11ShaderResourceView srvUv, bool useEnhancedShaderPath)
 	{
-		_d3d11Context!.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
 		float num = (float)frameWidth / (float)frameHeight;
 		float num2 = (float)_width / (float)_height;
 		int num3 = 0;
@@ -771,10 +809,6 @@ public class D3D11VideoRenderer : IDisposable
 				num3 = (_width - num5) / 2;
 			}
 		}
-		_d3d11Context.OMSetRenderTargets(_renderTargetView);
-		_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
-		_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-		_d3d11Context.VSSetShader(_vertexShader);
 		ID3D11PixelShader pixelShader = _pixelShader!;
 		if (useEnhancedShaderPath && _useEnhancedShader)
 		{
@@ -782,10 +816,41 @@ public class D3D11VideoRenderer : IDisposable
 				? (_enhancedPixelShader ?? _pixelShader!)
 				: (_4kEnhancedPixelShader ?? _enhancedPixelShader ?? _pixelShader!);
 		}
-		_d3d11Context.PSSetShader(pixelShader);
-		_d3d11Context.PSSetSampler(0u, _samplerState);
-		_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { srvY, srvUv });
-		_d3d11Context.Draw(3u, 0u);
+
+		if (EnableMipmapAntiAliasing)
+		{
+			EnsureMipResources(frameWidth, frameHeight);
+			_d3d11Context!.ClearRenderTargetView(_mipRtv!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_mipRtv);
+			_d3d11Context.RSSetViewport(new Viewport(0, 0, frameWidth, frameHeight));
+			_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+			_d3d11Context.VSSetShader(_vertexShader);
+			_d3d11Context.PSSetShader(pixelShader);
+			_d3d11Context.PSSetSampler(0u, _samplerState);
+			_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { srvY, srvUv });
+			_d3d11Context.Draw(3u, 0u);
+
+			_d3d11Context.GenerateMips(_mipSrv);
+
+			_d3d11Context.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_renderTargetView);
+			_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+			_d3d11Context.PSSetShader(_rgbPixelShader);
+			_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[1] { _mipSrv! });
+			_d3d11Context.Draw(3u, 0u);
+		}
+		else
+		{
+			_d3d11Context!.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_renderTargetView);
+			_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+			_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+			_d3d11Context.VSSetShader(_vertexShader);
+			_d3d11Context.PSSetShader(pixelShader);
+			_d3d11Context.PSSetSampler(0u, _samplerState);
+			_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { srvY, srvUv });
+			_d3d11Context.Draw(3u, 0u);
+		}
 	}
 
 	private unsafe void RenderSoftwareBuffer(IntPtr data, int stride, int width, int height)
@@ -835,7 +900,6 @@ public class D3D11VideoRenderer : IDisposable
 			}
 			_d3d11Context.Unmap(_bgraTexture, 0u);
 		}
-		_d3d11Context.ClearRenderTargetView(_renderTargetView, new Color4(0f, 0f, 0f));
 		float num = (float)width / (float)height;
 		float num2 = (float)_width / (float)_height;
 		int num3 = 0;
@@ -868,19 +932,46 @@ public class D3D11VideoRenderer : IDisposable
 				num3 = (_width - num5) / 2;
 			}
 		}
-		_d3d11Context.OMSetRenderTargets(_renderTargetView);
-		_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
-		_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-		_d3d11Context.VSSetShader(_vertexShader);
-		ID3D11PixelShader pixelShader = _rgbPixelShader;
+		ID3D11PixelShader pixelShader = _rgbPixelShader!;
 		if (_useEnhancedShader)
 		{
-			pixelShader = ((width < 3800) ? ((_enhancedRgbPixelShader != null) ? _enhancedRgbPixelShader : _rgbPixelShader) : ((_4kEnhancedRgbPixelShader != null) ? _4kEnhancedRgbPixelShader : _enhancedRgbPixelShader));
+			pixelShader = ((width < 3800) ? ((_enhancedRgbPixelShader != null) ? _enhancedRgbPixelShader : _rgbPixelShader!) : ((_4kEnhancedRgbPixelShader != null) ? _4kEnhancedRgbPixelShader : _enhancedRgbPixelShader!));
 		}
-		_d3d11Context.PSSetShader(pixelShader);
-		_d3d11Context.PSSetSampler(0u, _samplerState);
-		_d3d11Context.PSSetShaderResource(0u, _bgraSrv);
-		_d3d11Context.Draw(3u, 0u);
+
+		if (EnableMipmapAntiAliasing)
+		{
+			EnsureMipResources(width, height);
+			_d3d11Context.ClearRenderTargetView(_mipRtv!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_mipRtv);
+			_d3d11Context.RSSetViewport(new Viewport(0, 0, width, height));
+			_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+			_d3d11Context.VSSetShader(_vertexShader);
+			_d3d11Context.PSSetShader(pixelShader);
+			_d3d11Context.PSSetSampler(0u, _samplerState);
+			_d3d11Context.PSSetShaderResource(0u, _bgraSrv);
+			_d3d11Context.Draw(3u, 0u);
+
+			_d3d11Context.GenerateMips(_mipSrv);
+
+			_d3d11Context.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_renderTargetView);
+			_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+			_d3d11Context.PSSetShader(_rgbPixelShader);
+			_d3d11Context.PSSetShaderResource(0u, _mipSrv);
+			_d3d11Context.Draw(3u, 0u);
+		}
+		else
+		{
+			_d3d11Context.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+			_d3d11Context.OMSetRenderTargets(_renderTargetView);
+			_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+			_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+			_d3d11Context.VSSetShader(_vertexShader);
+			_d3d11Context.PSSetShader(pixelShader);
+			_d3d11Context.PSSetSampler(0u, _samplerState);
+			_d3d11Context.PSSetShaderResource(0u, _bgraSrv);
+			_d3d11Context.Draw(3u, 0u);
+		}
 	}
 
 	private void RenderHardwareTexture(IntPtr texturePtr, int sliceIndex, int trueWidth, int trueHeight)
@@ -978,19 +1069,47 @@ public class D3D11VideoRenderer : IDisposable
 					num3 = (_width - num5) / 2;
 				}
 			}
-			_d3d11Context.OMSetRenderTargets(_renderTargetView);
-			_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
-			_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-			_d3d11Context.VSSetShader(_vertexShader);
-			ID3D11PixelShader pixelShader = _pixelShader;
+
+			ID3D11PixelShader pixelShader = _pixelShader!;
 			if (_useEnhancedShader)
 			{
-				pixelShader = ((trueWidth < 3800) ? ((_enhancedPixelShader != null) ? _enhancedPixelShader : _pixelShader) : ((_4kEnhancedPixelShader != null) ? _4kEnhancedPixelShader : _enhancedPixelShader));
+				pixelShader = ((trueWidth < 3800) ? ((_enhancedPixelShader != null) ? _enhancedPixelShader : _pixelShader!) : ((_4kEnhancedPixelShader != null) ? _4kEnhancedPixelShader : _enhancedPixelShader!));
 			}
-			_d3d11Context.PSSetShader(pixelShader);
-			_d3d11Context.PSSetSampler(0u, _samplerState);
-			_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { _srvY, _srvUV });
-			_d3d11Context.Draw(3u, 0u);
+
+			if (EnableMipmapAntiAliasing)
+			{
+				EnsureMipResources(trueWidth, trueHeight);
+				_d3d11Context.ClearRenderTargetView(_mipRtv!, new Color4(0f, 0f, 0f));
+				_d3d11Context.OMSetRenderTargets(_mipRtv);
+				_d3d11Context.RSSetViewport(new Viewport(0, 0, trueWidth, trueHeight));
+				_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+				_d3d11Context.VSSetShader(_vertexShader);
+				_d3d11Context.PSSetShader(pixelShader);
+				_d3d11Context.PSSetSampler(0u, _samplerState);
+				_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { _srvY!, _srvUV! });
+				_d3d11Context.Draw(3u, 0u);
+
+				_d3d11Context.GenerateMips(_mipSrv);
+
+				_d3d11Context.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+				_d3d11Context.OMSetRenderTargets(_renderTargetView);
+				_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+				_d3d11Context.PSSetShader(_rgbPixelShader);
+				_d3d11Context.PSSetShaderResource(0u, _mipSrv);
+				_d3d11Context.Draw(3u, 0u);
+			}
+			else
+			{
+				_d3d11Context.ClearRenderTargetView(_renderTargetView!, new Color4(0f, 0f, 0f));
+				_d3d11Context.OMSetRenderTargets(_renderTargetView);
+				_d3d11Context.RSSetViewport(new Viewport(num3, num4, num5, num6));
+				_d3d11Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+				_d3d11Context.VSSetShader(_vertexShader);
+				_d3d11Context.PSSetShader(pixelShader);
+				_d3d11Context.PSSetSampler(0u, _samplerState);
+				_d3d11Context.PSSetShaderResources(0u, new ID3D11ShaderResourceView[2] { _srvY!, _srvUV! });
+				_d3d11Context.Draw(3u, 0u);
+			}
 		}
 		catch (Exception ex)
 		{
@@ -1013,6 +1132,9 @@ public class D3D11VideoRenderer : IDisposable
 			_swSrvY?.Dispose();
 			_swSrvUv?.Dispose();
 			_bgraSrv?.Dispose();
+			_mipRtv?.Dispose();
+			_mipSrv?.Dispose();
+			_mipTexture?.Dispose();
 			_swapChain?.Dispose();
 			_renderTargetView = null;
 			_d3d11DecodeTexture = null;

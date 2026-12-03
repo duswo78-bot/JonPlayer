@@ -7,7 +7,7 @@ namespace JonPlayer {
             catch (Exception ex) { 
                 string msg = ex.ToString(); 
                 while(ex.InnerException != null) { ex = ex.InnerException; msg += "--- INNER ---" + ex.ToString(); }
-                File.WriteAllText("crash.txt", msg);
+                try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "crash.txt"), msg); } catch { }
                 Environment.Exit(1);
             }
         }

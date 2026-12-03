@@ -423,7 +423,7 @@ namespace JonPlayer
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             timeBeginPeriod(1);
-            try { InitializeComponent(); } catch (Exception ex) { System.IO.File.WriteAllText("crash.txt", ex.ToString()); throw; }
+            try { InitializeComponent(); } catch (Exception ex) { try { System.IO.File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "crash.txt"), ex.ToString()); } catch { } throw; }
             SetRandomVibe();
             _initialWidth = this.Width;
             _initialHeight = this.Height;
@@ -1523,25 +1523,45 @@ namespace JonPlayer
         {
             if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
             var files = e.Data.GetData(System.Windows.DataFormats.FileDrop) as string[];
+            e.Handled = true;
             if (files == null || files.Length == 0) return;
-            
-            var allFiles = new System.Collections.Generic.List<string>();
-            foreach (var f in files)
+
+            var droppedPaths = files.ToArray();
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
             {
-                if (System.IO.Directory.Exists(f))
+                try
                 {
-                    try
+                    if (_isClosing) return;
+
+                    var allFiles = await Task.Run(() =>
                     {
-                        allFiles.AddRange(System.IO.Directory.GetFiles(f, "*.*", System.IO.SearchOption.AllDirectories));
-                    }
-                    catch { /* ignore access exceptions */ }
+                        var list = new System.Collections.Generic.List<string>();
+                        foreach (var f in droppedPaths)
+                        {
+                            if (Directory.Exists(f))
+                            {
+                                try
+                                {
+                                    list.AddRange(Directory.GetFiles(f, "*.*", SearchOption.AllDirectories));
+                                }
+                                catch { /* ignore access exceptions */ }
+                            }
+                            else
+                            {
+                                list.Add(f);
+                            }
+                        }
+                        return list;
+                    });
+
+                    if (_isClosing || allFiles.Count == 0) return;
+                    LoadPlaylist(allFiles.ToArray());
                 }
-                else
+                catch (Exception ex)
                 {
-                    allFiles.Add(f);
+                    Logger.Error("Failed to process dropped files", ex);
                 }
-            }
-            LoadPlaylist(allFiles.ToArray());
+            }));
         }
 
         private string? _currentFilePath;
@@ -1969,10 +1989,13 @@ namespace JonPlayer
         {
             if (_isClosing) return;
 
+            _slideshowTimer?.Stop();
+
             // Apply current user HW/SW preference (F4 toggle) before every open. Keeps existing fallback logic inside decoder.
             FFmpegMediaDecoder.EnableHwAccel = !_forceSoftwareDecode;
 
             bool isUrl = IsStreamingPath(path);
+            bool isImage = IsImagePath(path);
             string displayName = GetNowPlayingDisplayName(path);
             int openGeneration = Interlocked.Increment(ref _openGeneration);
             if (!isUrl || startRatio <= 0.0)
@@ -2023,8 +2046,16 @@ namespace JonPlayer
                 _lastDetectedMeanDb = double.NaN;
 
                 TxtNowPlaying.Text = isUrl ? $"Loading... {displayName}" : "Loading...";
-                
-                if (ImgSplash != null) ImgSplash.Visibility = Visibility.Visible;
+
+                if (!isImage)
+                {
+                    ClearImageViewer();
+                    if (ImgSplash != null) ImgSplash.Visibility = Visibility.Visible;
+                }
+                else if (!_isViewingImage && ImgSplash != null)
+                {
+                    ImgSplash.Visibility = Visibility.Visible;
+                }
                 if (isUrl) StartStreamingLoadingBlink();
                 else StopStreamingLoadingBlink();
 
@@ -2058,6 +2089,111 @@ namespace JonPlayer
                     _activePlaybackFinishedHandler = null;
                     _currentPlaybackOpenGen = 0;
                     CompleteOpenAttempt(openGeneration);
+                    return;
+                }
+
+                if (isImage)
+                {
+                    if (_renderer != null)
+                    {
+                        DisposeRendererSafe();
+                    }
+
+                    try
+                    {
+                        byte[] bytes = await File.ReadAllBytesAsync(path);
+
+                        if (_isClosing || openGeneration != Volatile.Read(ref _openGeneration))
+                        {
+                            _activePlaybackFinishedHandler = null;
+                            _currentPlaybackOpenGen = 0;
+                            return;
+                        }
+
+                        Dispatcher.Invoke(() =>
+                        {
+                            using var ms = new MemoryStream(bytes);
+                            var decoderProbe = BitmapDecoder.Create(
+                                ms,
+                                BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
+                                BitmapCacheOption.None);
+
+                            int naturalWidth = decoderProbe.Frames.Count > 0 ? decoderProbe.Frames[0].PixelWidth : 0;
+                            int naturalHeight = decoderProbe.Frames.Count > 0 ? decoderProbe.Frames[0].PixelHeight : 0;
+
+                            ms.Position = 0;
+                            var img = new BitmapImage();
+                            img.BeginInit();
+                            img.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                            img.CacheOption = BitmapCacheOption.OnLoad;
+                            img.StreamSource = ms;
+                            if (naturalWidth > 2560 || naturalHeight > 2560)
+                            {
+                                if (naturalWidth >= naturalHeight)
+                                    img.DecodePixelWidth = 2560;
+                                else
+                                    img.DecodePixelHeight = 2560;
+                            }
+                            img.EndInit();
+                            img.Freeze();
+
+                            if (naturalWidth <= 0) naturalWidth = img.PixelWidth;
+                            if (naturalHeight <= 0) naturalHeight = img.PixelHeight;
+
+                            if (ImgViewer != null) ImgViewer.Source = img;
+                            if (ImageViewerGrid != null) ImageViewerGrid.Visibility = Visibility.Visible;
+                            if (ImgSplash != null) ImgSplash.Visibility = Visibility.Collapsed;
+                            if (AudioUI != null) AudioUI.Visibility = Visibility.Collapsed;
+                            if (VideoViewbox != null) VideoViewbox.Visibility = Visibility.Collapsed;
+                            if (NextVideoOverlay != null) NextVideoOverlay.Visibility = Visibility.Collapsed;
+                            if (MouseLayer != null) MouseLayer.IsHitTestVisible = true;
+
+                            _isViewingImage = true;
+                            _currentPlaybackOpenGen = openGeneration;
+                            _activePlaybackFinishedHandler = null;
+
+                            TxtNowPlaying.Text = displayName;
+                            Title = $"{displayName} ({naturalWidth}x{naturalHeight}) - JonPlayer";
+
+                            _isUpdatingFromPlayer = true;
+                            if (SliderTimeline != null)
+                            {
+                                SliderTimeline.Value = 0;
+                                SliderTimeline.IsEnabled = false;
+                                SliderTimeline.IsHitTestVisible = false;
+                            }
+                            if (SliderTimelineFS != null)
+                            {
+                                SliderTimelineFS.Value = 0;
+                                SliderTimelineFS.IsEnabled = false;
+                                SliderTimelineFS.IsHitTestVisible = false;
+                            }
+                            _isUpdatingFromPlayer = false;
+
+                            if (TxtCurrentTime != null) TxtCurrentTime.Text = "00:00:00";
+                            if (TxtTotalTime != null) TxtTotalTime.Text = "00:00:00";
+                            if (TxtCurrentTimeFS != null) TxtCurrentTimeFS.Text = "00:00:00";
+                            if (TxtTotalTimeFS != null) TxtTotalTimeFS.Text = "00:00:00";
+                            if (BtnWhisper != null) BtnWhisper.IsEnabled = false;
+                            if (BtnWhisperFS != null) BtnWhisperFS.IsEnabled = false;
+
+                            UpdatePlayPauseUI(_isSlideshow);
+                            if (_isSlideshow)
+                            {
+                                StartSlideshowTimer();
+                            }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Error($"Failed to open image: {path}", ex);
+                        if (openGeneration == Volatile.Read(ref _openGeneration))
+                        {
+                            ShowToast($"이미지를 열 수 없습니다: {displayName}");
+                            if (!_isViewingImage && ImgSplash != null) ImgSplash.Visibility = Visibility.Visible;
+                            _pendingPlaylistTarget = null;
+                        }
+                    }
                     return;
                 }
 
@@ -2635,6 +2771,7 @@ namespace JonPlayer
             _waveOut?.Stop();
             // _waveProvider?.ClearBuffer(); // Cleared in SeekPerformed, and provider is destroyed on next PlayFile
             UpdatePlayPauseUI(false);
+            ClearImageViewer();
             if (VideoViewbox != null) VideoViewbox.Visibility = Visibility.Collapsed;
             if (AudioUI != null) AudioUI.Visibility = Visibility.Collapsed;
             
@@ -2669,6 +2806,93 @@ namespace JonPlayer
         private bool _isRepeat = false;
         private bool _isShuffle = false;
         private HashSet<int> _playedIndices = new HashSet<int>();
+        private bool _isViewingImage;
+        private bool _isSlideshow;
+        private int _slideshowIntervalSeconds = 5;
+        private DispatcherTimer? _slideshowTimer;
+
+        private void ClearImageViewer()
+        {
+            _slideshowTimer?.Stop();
+            _isViewingImage = false;
+            if (ImageViewerGrid != null) ImageViewerGrid.Visibility = Visibility.Collapsed;
+            if (ImgViewer != null) ImgViewer.Source = null;
+        }
+
+        private void UpdateSlideshowUI()
+        {
+            string tag = _isSlideshow ? "On" : "";
+            string tip = $"Slideshow: {(_isSlideshow ? "ON" : "OFF")} ({_slideshowIntervalSeconds}s) — Right-click to change interval";
+            if (BtnSlideshow != null)
+            {
+                BtnSlideshow.Tag = tag;
+                BtnSlideshow.ToolTip = tip;
+            }
+            if (BtnSlideshowFS != null)
+            {
+                BtnSlideshowFS.Tag = tag;
+                BtnSlideshowFS.ToolTip = tip;
+            }
+        }
+
+        private void StartSlideshowTimer()
+        {
+            if (_slideshowTimer == null)
+            {
+                _slideshowTimer = new DispatcherTimer();
+                _slideshowTimer.Tick += (s, e) =>
+                {
+                    _slideshowTimer.Stop();
+                    if (_isClosing || !_isSlideshow || !_isViewingImage || _isOpeningFile) return;
+
+                    if (!PlayNext())
+                    {
+                        _isSlideshow = false;
+                        UpdateSlideshowUI();
+                        UpdatePlayPauseUI(false);
+                        ShowToast("Slideshow Finished");
+                    }
+                };
+            }
+
+            _slideshowTimer.Stop();
+            _slideshowTimer.Interval = TimeSpan.FromSeconds(_slideshowIntervalSeconds);
+            _slideshowTimer.Start();
+        }
+
+        private void ToggleSlideshow()
+        {
+            _isSlideshow = !_isSlideshow;
+            UpdateSlideshowUI();
+
+            if (_isViewingImage)
+            {
+                if (_isSlideshow) StartSlideshowTimer();
+                else _slideshowTimer?.Stop();
+                UpdatePlayPauseUI(_isSlideshow);
+            }
+
+            ShowToast(_isSlideshow ? $"Slideshow: ON ({_slideshowIntervalSeconds}s)" : "Slideshow: OFF");
+        }
+
+        private void BtnSlideshow_Click(object sender, RoutedEventArgs e) => ToggleSlideshow();
+
+        private void BtnSlideshow_RightClick(object sender, MouseButtonEventArgs e)
+        {
+            _slideshowIntervalSeconds = _slideshowIntervalSeconds switch
+            {
+                3 => 5,
+                5 => 10,
+                _ => 3
+            };
+            UpdateSlideshowUI();
+            if (_isSlideshow && _isViewingImage)
+            {
+                StartSlideshowTimer();
+            }
+            ShowToast($"Slideshow Interval: {_slideshowIntervalSeconds}s");
+            e.Handled = true;
+        }
 
         private void BtnRepeat_Click(object sender, RoutedEventArgs e)
         {
@@ -4368,6 +4592,7 @@ namespace JonPlayer
                 _decoder = null;
                 await TeardownActivePlaybackAsync(decoder);
             }
+            ClearImageViewer();
             if (VideoElement != null) VideoElement.Source = null;
             if (VideoViewbox != null) VideoViewbox.Visibility = Visibility.Collapsed;
             StopStreamingLoadingBlink();
@@ -4576,12 +4801,14 @@ namespace JonPlayer
                     e.Handled = true;
                     break;
                 case Key.Left: 
-                    if (isCtrl) SeekRelative(-30);
+                    if (_isViewingImage) PlayPrev();
+                    else if (isCtrl) SeekRelative(-30);
                     else SeekRelative(-10); 
                     e.Handled = true; break;
                     
                 case Key.Right: 
-                    if (isCtrl) SeekRelative(30);
+                    if (_isViewingImage) PlayNext();
+                    else if (isCtrl) SeekRelative(30);
                     else SeekRelative(10); 
                     e.Handled = true; break;
                     
@@ -5038,6 +5265,7 @@ namespace JonPlayer
 
         private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            _slideshowTimer?.Stop();
             // All cleanup is handled in the Closed event handler (constructor)
         }
     }

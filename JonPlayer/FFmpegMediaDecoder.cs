@@ -1213,7 +1213,7 @@ private unsafe AVCodecContext* _audioCodecContext;
 	{
 		EnableHwAccel = true;
 		_audioBufferPool = ArrayPool<byte>.Shared;
-		_seekLogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "seek_debug.log");
+		_seekLogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "seek_debug.log");
 		ffmpeg.RootPath = AppContext.BaseDirectory;
 	}
 
@@ -1312,7 +1312,8 @@ private unsafe AVCodecContext* _audioCodecContext;
 			_formatContext->max_analyze_duration = 2000000L;
 			AVDictionary** ptr = null;
 			AVDictionary* ptr2 = null;
-			if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase))
+			bool isHttpStream = path.StartsWith("http", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase);
+			if (isHttpStream)
 			{
 				ffmpeg.av_dict_set(&ptr2, "reconnect", "1", 0);
 				ffmpeg.av_dict_set(&ptr2, "reconnect_streamed", "1", 0);
@@ -1321,7 +1322,10 @@ private unsafe AVCodecContext* _audioCodecContext;
 				ffmpeg.av_dict_set(&ptr2, "reconnect_on_http_error", "4xx,5xx", 0);
 				ffmpeg.av_dict_set(&ptr2, "rw_timeout", "10000000", 0);
 				ffmpeg.av_dict_set(&ptr2, "seekable", "1", 0);
-				ffmpeg.av_dict_set(&ptr2, "user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", 0);
+				string ua = path.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase)
+					? YouTubeBypassHttpHandler.GetStreamUserAgentForUrl(path)
+					: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+				ffmpeg.av_dict_set(&ptr2, "user_agent", ua, 0);
 			}
 			fixed (AVFormatContext** ps = &_formatContext)
 			{
@@ -1458,9 +1462,10 @@ private unsafe AVCodecContext* _audioCodecContext;
 				}
 				else if (hwAttempted)
 				{
-					// 4K/8K 8-bit: skip expensive open probe. 10-bit still probes — wrong sw_format breaks D3D11.
+					// 4K/8K 8-bit or 8-bit H.264 HTTP streams: skip expensive open probe (avoids HTTP read+reseek stall).
+					// 10-bit still probes — wrong sw_format breaks D3D11.
 					bool is10Bit = Is10BitVideoCodecpar(codecpar2);
-					bool skipHighResProbe = isHighRes && EnableHwAccel && !is10Bit;
+					bool skipHighResProbe = EnableHwAccel && !is10Bit && (isHighRes || (isHttpStream && codecpar2->codec_id == AVCodecID.AV_CODEC_ID_H264));
 					bool probePassed = skipHighResProbe || ProbeVideoHwD3D11Decode(num, isHighRes);
 					if (!probePassed)
 					{
@@ -1479,7 +1484,7 @@ private unsafe AVCodecContext* _audioCodecContext;
 					}
 					else if (skipHighResProbe)
 					{
-						SeekLog($"[HW_OK] {_videoCodecContext->width}x{_videoCodecContext->height} {codecName} D3D11VA active (high-res probe skipped, 8-bit)");
+						SeekLog($"[HW_OK] {_videoCodecContext->width}x{_videoCodecContext->height} {codecName} D3D11VA active (probe skipped, 8-bit)");
 					}
 					else if (is10Bit)
 					{
@@ -1517,13 +1522,20 @@ private unsafe AVCodecContext* _audioCodecContext;
 			if (_audioStreamIndex == -1 && !string.IsNullOrEmpty(_separateAudioUrl))
 			{
 				_audioFormatContext = ffmpeg.avformat_alloc_context();
+				_audioFormatContext->probesize = 500000L;
+				_audioFormatContext->max_analyze_duration = 1000000L;
 				AVDictionary* ptr7 = null;
 				ffmpeg.av_dict_set(&ptr7, "reconnect", "1", 0);
 				ffmpeg.av_dict_set(&ptr7, "reconnect_streamed", "1", 0);
 				ffmpeg.av_dict_set(&ptr7, "reconnect_delay_max", "5", 0);
+				ffmpeg.av_dict_set(&ptr7, "reconnect_on_network_error", "1", 0);
+				ffmpeg.av_dict_set(&ptr7, "reconnect_on_http_error", "4xx,5xx", 0);
 				ffmpeg.av_dict_set(&ptr7, "rw_timeout", "10000000", 0);
 				ffmpeg.av_dict_set(&ptr7, "seekable", "1", 0);
-				ffmpeg.av_dict_set(&ptr7, "user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", 0);
+				string audioUa = _separateAudioUrl.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase)
+					? YouTubeBypassHttpHandler.GetStreamUserAgentForUrl(_separateAudioUrl)
+					: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+				ffmpeg.av_dict_set(&ptr7, "user_agent", audioUa, 0);
 				fixed (AVFormatContext** ps = &_audioFormatContext)
 				{
 					AVFormatContext** ps2 = ps;
@@ -1792,7 +1804,7 @@ private unsafe AVCodecContext* _audioCodecContext;
 
 	private unsafe static bool Is10BitVideoCodecpar(AVCodecParameters* codecpar)
 	{
-		if (codecpar->bits_per_raw_sample > 8 || codecpar->bits_per_coded_sample > 8)
+		if (codecpar->bits_per_raw_sample > 8)
 		{
 			return true;
 		}
@@ -1803,6 +1815,11 @@ private unsafe AVCodecContext* _audioCodecContext;
 		if (codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264
 			&& (codecpar->profile == ffmpeg.AV_PROFILE_H264_HIGH_10
 				|| codecpar->profile == ffmpeg.AV_PROFILE_H264_HIGH_10_INTRA))
+		{
+			return true;
+		}
+		if (codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC
+			&& codecpar->profile == ffmpeg.AV_PROFILE_HEVC_MAIN_10)
 		{
 			return true;
 		}
@@ -2823,9 +2840,14 @@ private unsafe AVCodecContext* _audioCodecContext;
 				int audioPacketLimit = GetAudioPacketQueueLimit();
 				bool flag6 = _videoStreamIndex != -1 && _videoPacketQueue.Count >= videoPacketLimit;
 				bool flag7 = _audioStreamIndex != -1 && _audioPacketQueue.Count >= audioPacketLimit;
+				if (_audioFormatContext != null && (flag6 || _videoEof) && flag7)
+				{
+					Thread.Sleep(5);
+					continue;
+				}
 				bool muxedQueuesSaturated = _audioFormatContext == null && flag6 && flag7;
 				int num5 = ffmpeg.AVERROR_EOF;
-				if (!_videoEof && (_audioFormatContext != null || !muxedQueuesSaturated))
+				if (!_videoEof && (_audioFormatContext != null ? !flag6 : !muxedQueuesSaturated))
 				{
 					num5 = ffmpeg.av_read_frame(_formatContext, _packet);
 					if (num5 < 0)

@@ -6,29 +6,56 @@ namespace JonPlayer
 {
     public class AudioEnhancerProvider : ISampleProvider
     {
-        private readonly ISampleProvider _source;
-        private readonly BiQuadFilter[] _bassFilters;    // Low Shelf  : 저음 펀치감
-        private readonly BiQuadFilter[] _trebleFilters;  // High Shelf : 고음 선명도
+        public const int EnhancementOff = 0;
+        public const int EnhancementNormal = 1;
+        public const int EnhancementMax = 2;
 
-        public bool IsEnhancerEnabled { get; set; } = true;
+        private readonly ISampleProvider _source;
+        private readonly BiQuadFilter[] _subBassBoostFilters;
+        private readonly BiQuadFilter[] _mudCutFilters;
+        private readonly BiQuadFilter[] _boxCutFilters;
+        private readonly BiQuadFilter[] _presenceCutFilters;
+        private readonly BiQuadFilter[] _maxBassBoostFilters;
+        private readonly BiQuadFilter[] _midLiftFilters;
+        private readonly int _channels;
+
+        private const float OutputTrim = 0.95f;
+        private const float NormalMakeupGain = 1.32f;
+        private const float MaxMakeupGain = 1.42f;
+
+        public int EnhancementLevel { get; set; } = EnhancementNormal;
+
+        public bool IsEnhancerEnabled
+        {
+            get => EnhancementLevel > EnhancementOff;
+            set => EnhancementLevel = value
+                ? (EnhancementLevel == EnhancementOff ? EnhancementNormal : EnhancementLevel)
+                : EnhancementOff;
+        }
 
         public WaveFormat WaveFormat => _source.WaveFormat;
 
         public AudioEnhancerProvider(ISampleProvider source)
         {
             _source = source;
+            _channels = Math.Max(1, _source.WaveFormat.Channels);
             int sampleRate = _source.WaveFormat.SampleRate;
 
-            if (_source.WaveFormat.Channels == 2)
-            {
-                _bassFilters   = new BiQuadFilter[2];
-                _trebleFilters = new BiQuadFilter[2];
+            _subBassBoostFilters = new BiQuadFilter[_channels];
+            _mudCutFilters = new BiQuadFilter[_channels];
+            _boxCutFilters = new BiQuadFilter[_channels];
+            _presenceCutFilters = new BiQuadFilter[_channels];
+            _maxBassBoostFilters = new BiQuadFilter[_channels];
+            _midLiftFilters = new BiQuadFilter[_channels];
 
-                for (int i = 0; i < 2; i++)
-                {
-                    _bassFilters[i]   = BiQuadFilter.LowShelf(sampleRate, 100, 0.7f, 5.0f);  // +5dB 저음 부스트
-                    _trebleFilters[i] = BiQuadFilter.HighShelf(sampleRate, 8000, 0.7f, 2f);
-                }
+            for (int i = 0; i < _channels; i++)
+            {
+                _subBassBoostFilters[i] = BiQuadFilter.LowShelf(sampleRate, 76, 0.78f, 6.8f);
+                _mudCutFilters[i] = BiQuadFilter.PeakingEQ(sampleRate, 185, 0.95f, -6.0f);
+                _boxCutFilters[i] = BiQuadFilter.PeakingEQ(sampleRate, 380, 0.82f, -3.8f);
+                _presenceCutFilters[i] = BiQuadFilter.PeakingEQ(sampleRate, 3400, 0.70f, -2.2f);
+                _maxBassBoostFilters[i] = BiQuadFilter.LowShelf(sampleRate, 63, 0.72f, 4.8f);
+                _midLiftFilters[i] = BiQuadFilter.PeakingEQ(sampleRate, 1050, 0.90f, 1.8f);
             }
         }
 
@@ -36,46 +63,36 @@ namespace JonPlayer
         {
             int samplesRead = _source.Read(buffer, offset, count);
 
-            if (!IsEnhancerEnabled || _source.WaveFormat.Channels != 2)
+            if (EnhancementLevel <= EnhancementOff || samplesRead <= 0)
                 return samplesRead;
 
-            for (int i = 0; i < samplesRead; i += 2)
+            for (int i = 0; i < samplesRead; i++)
             {
-                float left  = buffer[offset + i];
-                float right = buffer[offset + i + 1];
+                int channel = i % _channels;
+                float sample = buffer[offset + i];
 
-                // 입력 보호 (NaN/Inf 방지)
-                if (float.IsNaN(left) || float.IsInfinity(left)) left = 0;
-                if (float.IsNaN(right) || float.IsInfinity(right)) right = 0;
+                if (float.IsNaN(sample) || float.IsInfinity(sample))
+                    sample = 0;
 
-                // 과도한 값은 clamp (0으로 세팅하면 클릭 발생)
-                left = Math.Max(-8.0f, Math.Min(8.0f, left));
-                right = Math.Max(-8.0f, Math.Min(8.0f, right));
+                sample = Math.Clamp(sample, -8.0f, 8.0f);
 
-                // EQ
-                left  = _trebleFilters[0].Transform(_bassFilters[0].Transform(left));
-                right = _trebleFilters[1].Transform(_bassFilters[1].Transform(right));
+                sample = _subBassBoostFilters[channel].Transform(sample);
+                sample = _mudCutFilters[channel].Transform(sample);
+                sample = _boxCutFilters[channel].Transform(sample);
+                sample = _presenceCutFilters[channel].Transform(sample);
 
-                // ✅ 4. Stereo widening (약하게)
-                float mid  = (left + right) / 2.0f;
-                float side = (left - right) / 2.0f;
-                side *= 1.1f;
-
-                left  = mid + side;
-                right = mid - side;
-
-                // 5. 돌발 노이즈(Glitch) 억제 (너무 aggressive하지 않게)
-                float energyTotal = Math.Abs(left) + Math.Abs(right);
-                if (energyTotal > 8.0f)
+                if (EnhancementLevel >= EnhancementMax)
                 {
-                    float atten = 8.0f / energyTotal;
-                    left *= atten;
-                    right *= atten;
+                    sample = _maxBassBoostFilters[channel].Transform(sample);
+                    sample = _midLiftFilters[channel].Transform(sample);
+                    sample *= MaxMakeupGain * OutputTrim;
+                }
+                else
+                {
+                    sample *= NormalMakeupGain * OutputTrim;
                 }
 
-                // ✅ 6. 안전 Limiter
-                buffer[offset + i]     = SoftLimiter(left);
-                buffer[offset + i + 1] = SoftLimiter(right);
+                buffer[offset + i] = SoftLimiter(sample);
             }
 
             return samplesRead;
@@ -84,20 +101,15 @@ namespace JonPlayer
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private static float SoftLimiter(float x)
         {
-            // 개선된 소프트 리미터: |x|<=1 구간은 기존 cubic, 그 이상은 부드럽게 접근
-            const float hard = 1.0f;
-            const float maxOut = 0.98f;
-
-            if (x <= hard && x >= -hard)
-            {
-                return 1.5f * x - 0.5f * x * x * x;
-            }
-
-            // |x| > 1 영역: tanh로 소프트하게 포화
-            float sign = x < 0 ? -1f : 1f;
-            float excess = Math.Abs(x) - hard;
-            float soft = hard + (float)Math.Tanh(excess * 2.5f) * (maxOut - hard);
-            return sign * soft;
+            // 투명한(Transparent) 소프트 리미터: 
+            // - 0.95 이하의 신호는 100% 선형(Linear)으로 유지하여 원래의 펀치감을 그대로 보존
+            // - 0.95 이상의 극한 피크 신호만 0.99를 넘지 않도록 부드럽게 눌러서 클리핑 방지
+            float absX = Math.Abs(x);
+            if (absX <= 0.95f) return x;
+            
+            float excess = absX - 0.95f;
+            float soft = 0.95f + 0.04f * (float)Math.Tanh(excess / 0.04f);
+            return x < 0 ? -soft : soft;
         }
     }
 }
