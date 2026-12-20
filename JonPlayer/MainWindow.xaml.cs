@@ -433,12 +433,7 @@ namespace JonPlayer
                 SetupOverlayWindow();
                 CheckRegistrationAndWhisper();
                 CheckForUpdates();
-
-                var args = Environment.GetCommandLineArgs();
-                if (args.Length > 1)
-                {
-                    LoadExternalFiles(args.Skip(1).ToArray());
-                }
+                // 명령줄 인자(파일)는 App에서 단일 인스턴스로 모아서 전달한다.
             };
 
 
